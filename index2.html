@@ -1,0 +1,686 @@
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>THE SECOND ONE</title>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/selfie_segmentation.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
+
+<style>
+:root {
+  --bg: #070708;
+  --fg: #ededeb;
+  --muted: rgba(237,237,235,.52);
+  --line: rgba(237,237,235,.18);
+  --line-hi: rgba(237,237,235,.48);
+  --serif: "Hiragino Mincho ProN", "Yu Mincho", Georgia, serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+* { box-sizing:border-box; margin:0; padding:0; }
+html,body {
+  width:100%; height:100%; overflow:hidden;
+  background:var(--bg); color:var(--fg);
+  font-family:var(--serif); user-select:none;
+  -webkit-font-smoothing:antialiased;
+}
+canvas#stage {
+  position:fixed; inset:0; width:100%; height:100%; display:block;
+}
+header {
+  position:fixed; top:0; left:0; right:0;
+  padding:max(22px,env(safe-area-inset-top)) max(28px,env(safe-area-inset-right)) 16px max(28px,env(safe-area-inset-left));
+  display:flex; justify-content:space-between; align-items:baseline;
+  z-index:10; pointer-events:none;
+}
+.title {
+  font-size:13px; letter-spacing:.26em; font-weight:400;
+  color:rgba(255,255,255,.92); text-shadow:0 1px 8px rgba(0,0,0,.7);
+}
+.subtitle {
+  font-size:11px; color:rgba(255,255,255,.68);
+  letter-spacing:.14em; text-shadow:0 1px 8px rgba(0,0,0,.7);
+}
+.gate {
+  position:fixed; inset:0; background:rgba(7,7,8,.94);
+  display:flex; flex-direction:column; align-items:center;
+  justify-content:center; gap:28px; padding:28px;
+  z-index:20; transition:opacity .5s ease;
+}
+.gate.hidden { opacity:0; pointer-events:none; }
+.lead {
+  font-size:15px; line-height:2.3; text-align:center;
+  color:#d6d6d2; letter-spacing:.12em;
+}
+button.start-btn {
+  appearance:none; background:transparent; color:var(--fg);
+  border:1px solid var(--line-hi); padding:13px 32px;
+  font-family:inherit; font-size:12px; letter-spacing:.22em;
+  cursor:pointer; transition:background-color .25s,color .25s,border-color .25s,opacity .25s;
+}
+button.start-btn:hover:not(:disabled) {
+  background:var(--fg); color:var(--bg); border-color:var(--fg);
+}
+button.start-btn:disabled { opacity:.45; cursor:wait; }
+
+#stmt-trigger {
+  position:fixed; left:max(28px,env(safe-area-inset-left));
+  bottom:max(22px,env(safe-area-inset-bottom)); z-index:25;
+  background:none; border:none; padding:8px 4px;
+  display:inline-flex; align-items:center; gap:12px;
+  color:rgba(237,237,235,.62); font-family:var(--mono);
+  font-size:10px; letter-spacing:.24em; cursor:pointer;
+  text-shadow:0 1px 6px rgba(0,0,0,.85);
+  transition:color .35s ease;
+}
+#stmt-trigger .hairline {
+  display:inline-block; width:28px; height:1px;
+  background:rgba(237,237,235,.42);
+  transition:width .35s cubic-bezier(.16,1,.3,1),background-color .35s ease;
+}
+#stmt-trigger:hover,#stmt-trigger[aria-expanded="true"] { color:#fff; }
+#stmt-trigger:hover .hairline,#stmt-trigger[aria-expanded="true"] .hairline {
+  width:48px; background:#fff;
+}
+#stmt-drawer {
+  position:fixed; inset:0; z-index:30;
+  background:rgba(5,5,6,.76); backdrop-filter:blur(10px);
+  -webkit-backdrop-filter:blur(10px);
+  display:flex; flex-direction:column; justify-content:flex-end;
+  opacity:0; pointer-events:none; transition:opacity .4s ease;
+}
+#stmt-drawer.open { opacity:1; pointer-events:auto; }
+.stmt-panel {
+  width:100%; max-height:84vh; overflow-y:auto;
+  border-top:1px solid var(--line-hi);
+  background:linear-gradient(180deg,rgba(10,10,12,.97),rgba(5,5,6,.99));
+  padding:40px 8vw 56px; transform:translateY(24px);
+  transition:transform .5s cubic-bezier(.16,1,.3,1);
+  user-select:text; -webkit-user-select:text;
+}
+#stmt-drawer.open .stmt-panel { transform:translateY(0); }
+.stmt-header {
+  display:flex; justify-content:space-between; align-items:center;
+  padding-bottom:18px; border-bottom:1px solid var(--line);
+  margin-bottom:34px;
+}
+.stmt-meta {
+  font-family:var(--mono); font-size:10px;
+  letter-spacing:.24em; color:var(--muted);
+}
+#stmt-close {
+  background:transparent; border:1px solid var(--line-hi);
+  color:var(--fg); font-family:var(--mono); font-size:10px;
+  letter-spacing:.22em; padding:7px 16px; cursor:pointer;
+}
+#stmt-close:hover { background:var(--fg); color:var(--bg); }
+.stmt-lead-grid {
+  display:grid; grid-template-columns:1fr 1.45fr;
+  gap:48px; padding-bottom:38px;
+  border-bottom:1px solid var(--line); margin-bottom:36px;
+}
+.stmt-title-block h2 {
+  font-weight:400; font-size:clamp(24px,3.4vw,38px);
+  letter-spacing:.22em; color:#fff;
+}
+.stmt-title-block .jp-sub {
+  margin-top:12px; font-size:14px;
+  letter-spacing:.16em; color:rgba(237,237,235,.85);
+}
+.stmt-title-block .en-sub {
+  margin-top:6px; font-family:var(--mono);
+  font-size:11px; letter-spacing:.16em; color:var(--muted);
+}
+.stmt-body p {
+  font-size:14px; line-height:2.2; letter-spacing:.06em;
+  color:rgba(237,237,235,.9); margin-bottom:18px;
+}
+.stmt-body p.en {
+  margin-top:26px; padding-top:22px;
+  border-top:1px solid rgba(237,237,235,.1);
+  font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;
+  font-size:13px; line-height:1.95; letter-spacing:.03em;
+  color:rgba(237,237,235,.65);
+}
+.theory-grid {
+  display:grid; grid-template-columns:repeat(2,1fr); gap:36px;
+}
+.theory-item { border-top:1px solid var(--line); padding-top:16px; }
+.theory-item .idx {
+  font-family:var(--mono); font-size:10px;
+  letter-spacing:.2em; color:var(--muted); margin-bottom:10px;
+}
+.theory-item h3 {
+  font-weight:400; font-size:15px; letter-spacing:.12em;
+  color:#fff; margin-bottom:12px;
+}
+.theory-item p {
+  font-size:13px; line-height:2.05; letter-spacing:.05em;
+  color:rgba(237,237,235,.76);
+}
+@media(max-width:860px) {
+  .stmt-lead-grid,.theory-grid { grid-template-columns:1fr; gap:24px; }
+  .stmt-panel { padding:32px 6vw 48px; }
+}
+video { display:none; }
+</style>
+</head>
+
+<body>
+<header>
+  <div class="title">THE SECOND ONE</div>
+  <div class="subtitle">1.5秒遅れの、もうひとり</div>
+</header>
+
+<canvas id="stage"></canvas>
+
+<div class="gate" id="gate">
+  <p class="lead">
+    カメラの空間が白黒で映ります。<br>
+    あなたの輪郭を塗りつぶした薄い影が、1.5秒遅れてついてきます。
+  </p>
+  <button class="start-btn" id="cameraBtn">カメラで始める</button>
+</div>
+
+<button id="stmt-trigger" type="button" aria-expanded="false" aria-controls="stmt-drawer">
+  <span class="hairline"></span>
+  <span>STATEMENT</span>
+</button>
+
+<div id="stmt-drawer" role="dialog" aria-modal="true" aria-labelledby="stmt-heading">
+  <div class="stmt-panel">
+    <div class="stmt-header">
+      <div class="stmt-meta">01 / STATEMENT &amp; THEORETICAL NOTES — Δt = 1500 ms</div>
+      <button id="stmt-close" type="button">CLOSE ×</button>
+    </div>
+
+    <div class="stmt-lead-grid">
+      <div class="stmt-title-block">
+        <h2 id="stmt-heading">THE SECOND ONE</h2>
+        <div class="jp-sub">1.5秒遅れの、もうひとり</div>
+        <div class="en-sub">A second presence, lagging 1.5 seconds behind.</div>
+      </div>
+
+      <div class="stmt-body">
+        <p>
+          人間の視覚と身体意識は、物理的な「現在」をそのまま捉えているわけではない。網膜に届いた光が神経信号へ変換され、脳内で自己の輪郭として統合されるまでには、常にわずかな時間差（神経伝達遅延）が存在する。私たちが「今ここにいる自分」と信じている像は、厳密には過去の断片を予測によって補完した構成物にすぎない。
+        </p>
+        <p>
+          本作『THE SECOND ONE』は、銀塩モノクロームへと還元された現実空間の中に、鑑賞者の身体輪郭のみを抽出した半透明の影を 1.5秒（1,500ミリ秒）の時間遅延とともに重畳するインタラクティブ・インスタレーションである。
+        </p>
+        <p>
+          静止している間、過去と現在は完全に重なり合い、第二の存在は観測されない。しかし身体が動いた瞬間、1.5秒前の自己の痕跡が物理的な身体から剥離し、遅れて追従するもうひとつの輪郭として立ち現れる。本作は、本来不可分であるはずの「身体」と「時間」の連続性に意図的な断層を与え、私たちが自明視している「現在の自己」の境界を問い直す。
+        </p>
+        <p class="en">
+          Human visual perception and bodily self-awareness never capture the physical "present" in real time. Between light hitting the retina and the brain integrating sensory signals into a unified sense of self, there is always an inherent neural latency. <em>THE SECOND ONE</em> overlays a translucent, monochromatic silhouette of the viewer's body—delayed by precisely 1.5 seconds (1,500 ms)—onto a real-time silver-gelatin monochrome feed of the surrounding space, introducing a deliberate temporal rift into the continuity of body and time.
+        </p>
+      </div>
+    </div>
+
+    <div class="theory-grid">
+      <div class="theory-item">
+        <div class="idx">01 / COGNITIVE NEUROSCIENCE</div>
+        <h3>時間遅延と自己帰属感（Temporal Latency &amp; Body Ownership）</h3>
+        <p>
+          認知神経科学において、視覚フィードバックと固有受容感覚（身体の動きの感覚）の同期は「この身体は自分のものである」という自己帰属感の基盤をなす。本作では、あえて1.5秒という知覚可能な遅延（Δt = 1500 ms）を設けることで、視覚上の輪郭を自己から切り離し、「かつての自分」を他者（Second One）として客体化する。
+        </p>
+      </div>
+
+      <div class="theory-item">
+        <div class="idx">02 / OPTICAL &amp; TEMPORAL ARCHITECTURE</div>
+        <h3>光学的分離と時間軸の多重化（Semantic Segmentation &amp; Ring Buffer）</h3>
+        <p>
+          背景を含めた空間全体はリアルタイムの輝度階調（銀塩モノクローム変換）として描画される一方、セグメンテーションモデルによって抽出された人体領域のみがリングバッファへ格納され、1.5秒後に減衰した濃度の影（乗算合成）として再投影される。生成AIによる画像合成は一切行わず、実在した過去の輪郭の正確な時間転位のみで構成されている。
+        </p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<video id="video" autoplay muted playsinline></video>
+
+<script>
+(() => {
+  const canvas = document.getElementById("stage");
+  const ctx = canvas.getContext("2d");
+  const video = document.getElementById("video");
+  const gate = document.getElementById("gate");
+  const cameraBtn = document.getElementById("cameraBtn");
+
+  const stmtTrigger = document.getElementById("stmt-trigger");
+  const stmtDrawer = document.getElementById("stmt-drawer");
+  const stmtClose = document.getElementById("stmt-close");
+
+  function setStatementOpen(open) {
+    stmtDrawer.classList.toggle("open", open);
+    stmtTrigger.setAttribute("aria-expanded", String(open));
+  }
+
+  stmtTrigger.addEventListener("click", () => {
+    setStatementOpen(!stmtDrawer.classList.contains("open"));
+  });
+  stmtClose.addEventListener("click", () => setStatementOpen(false));
+  stmtDrawer.addEventListener("click", e => {
+    if (e.target === stmtDrawer) setStatementOpen(false);
+  });
+  window.addEventListener("keydown", e => {
+    if (e.key === "Escape" && stmtDrawer.classList.contains("open")) {
+      setStatementOpen(false);
+    }
+  });
+
+  let W = 0, H = 0, dpr = 1;
+  let running = false;
+  let selfieSegmentation = null;
+  let poseModel = null;
+  let isSegmenting = false;
+  let latestPose = null;
+
+  const SIL_W = 480;
+  const SIL_H = 360;
+  const maskCanvas = document.createElement("canvas");
+  maskCanvas.width = SIL_W;
+  maskCanvas.height = SIL_H;
+  const maskCtx = maskCanvas.getContext("2d", {willReadFrequently:true});
+
+  const LIVE_W = 720;
+  const LIVE_H = 540;
+  const liveCanvas = document.createElement("canvas");
+  liveCanvas.width = LIVE_W;
+  liveCanvas.height = LIVE_H;
+  const liveCtx = liveCanvas.getContext("2d", {willReadFrequently:true});
+
+  // 影の合成用キャンバス
+  const compositeCanvas = document.createElement("canvas");
+  compositeCanvas.width = SIL_W;
+  compositeCanvas.height = SIL_H;
+  const compositeCtx = compositeCanvas.getContext("2d");
+
+  const DELAY_MS = 1500;
+  const MAX_HISTORY_MS = 2300;
+  const CAPTURE_INTERVAL_MS = 33;
+
+  let shadowHistory = [];
+  let canvasPool = [];
+  let lastCaptureTime = 0;
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  function acquireCanvas() {
+    if (canvasPool.length) return canvasPool.pop();
+    const c = document.createElement("canvas");
+    c.width = SIL_W;
+    c.height = SIL_H;
+    return c;
+  }
+
+  function getCropRect(vw, vh, targetW, targetH) {
+    const targetRatio = targetW / targetH;
+    const videoRatio = vw / vh;
+    let sx = 0, sy = 0, sw = vw, sh = vh;
+    if (videoRatio > targetRatio) {
+      sw = vh * targetRatio;
+      sx = (vw - sw) * .5;
+    } else {
+      sh = vw / targetRatio;
+      sy = (vh - sh) * .5;
+    }
+    return {sx,sy,sw,sh};
+  }
+
+  function onPoseResults(results) {
+    if (!results.poseLandmarks) {
+      latestPose = null;
+      return;
+    }
+
+    const vw = video.videoWidth || 640;
+    const vh = video.videoHeight || 480;
+    const crop = getCropRect(vw, vh, W, H);
+
+    latestPose = results.poseLandmarks.map(p => ({
+      x: SIL_W - ((p.x * vw - crop.sx) / crop.sw) * SIL_W,
+      y: ((p.y * vh - crop.sy) / crop.sh) * SIL_H,
+      visibility: p.visibility ?? 0
+    }));
+  }
+
+  function onSegmentationResults(results) {
+    isSegmenting = false;
+    if (!running || !results || !results.segmentationMask) return;
+
+    const now = performance.now();
+    if (now - lastCaptureTime < CAPTURE_INTERVAL_MS) return;
+    lastCaptureTime = now;
+
+    const vw = video.videoWidth || 640;
+    const vh = video.videoHeight || 480;
+    const crop = getCropRect(vw, vh, W, H);
+
+    maskCtx.save();
+    maskCtx.clearRect(0, 0, SIL_W, SIL_H);
+    maskCtx.translate(SIL_W, 0);
+    maskCtx.scale(-1, 1);
+    maskCtx.filter = "blur(2.5px)";
+    maskCtx.drawImage(
+      results.segmentationMask,
+      crop.sx, crop.sy, crop.sw, crop.sh,
+      0, 0, SIL_W, SIL_H
+    );
+    maskCtx.filter = "none";
+    maskCtx.restore();
+
+    const imgData = maskCtx.getImageData(0, 0, SIL_W, SIL_H);
+    const d = imgData.data;
+
+    for (let i = 0; i < d.length; i += 4) {
+      const prob = Math.max(d[i], d[i + 3]);
+      if (prob > 125) {
+        const edge = prob < 175 ? (prob - 125) / 50 : 1;
+        d[i] = 48;
+        d[i + 1] = 48;
+        d[i + 2] = 52;
+        d[i + 3] = Math.round(edge * 84);
+      } else {
+        d[i + 3] = 0;
+      }
+    }
+    maskCtx.putImageData(imgData, 0, 0);
+
+    const buf = acquireCanvas();
+    const bCtx = buf.getContext("2d");
+    bCtx.clearRect(0, 0, SIL_W, SIL_H);
+    bCtx.drawImage(maskCanvas, 0, 0);
+
+    shadowHistory.push({
+      canvas: buf,
+      time: now,
+      pose: latestPose ? latestPose.map(p => ({...p})) : null
+    });
+
+    const oldest = now - MAX_HISTORY_MS;
+    while (shadowHistory.length && shadowHistory[0].time < oldest) {
+      canvasPool.push(shadowHistory.shift().canvas);
+    }
+  }
+
+  function getDelayedShadow(now) {
+    if (!shadowHistory.length) return null;
+    const targetTime = now - DELAY_MS;
+    if (shadowHistory[0].time > targetTime) return null;
+
+    for (let i = shadowHistory.length - 1; i >= 0; i--) {
+      if (shadowHistory[i].time <= targetTime) return shadowHistory[i];
+    }
+    return null;
+  }
+
+  function updateLiveMonochromeScene() {
+    if (video.readyState < 2) return;
+
+    const vw = video.videoWidth || 640;
+    const vh = video.videoHeight || 480;
+    const crop = getCropRect(vw, vh, W, H);
+
+    liveCtx.save();
+    liveCtx.translate(LIVE_W, 0);
+    liveCtx.scale(-1, 1);
+    liveCtx.drawImage(
+      video, crop.sx, crop.sy, crop.sw, crop.sh,
+      0, 0, LIVE_W, LIVE_H
+    );
+    liveCtx.restore();
+
+    const imgData = liveCtx.getImageData(0, 0, LIVE_W, LIVE_H);
+    const d = imgData.data;
+
+    for (let i = 0; i < d.length; i += 4) {
+      let lum = (0.299*d[i] + 0.587*d[i+1] + 0.114*d[i+2]) / 255;
+      lum = lum < .5
+        ? 1.75 * lum * lum
+        : 1 - 1.75 * (1 - lum) * (1 - lum);
+      const v = Math.min(255, Math.max(0, Math.round(lum * 242 + 8)));
+      d[i] = v;
+      d[i+1] = v;
+      d[i+2] = v;
+    }
+    liveCtx.putImageData(imgData, 0, 0);
+  }
+
+  // 腕の長さだけを取得し、方向はプログラムで独立生成する
+  function distance(a,b) {
+    return Math.hypot(a.x-b.x, a.y-b.y);
+  }
+
+  function drawIndependentArm(p, shoulderIndex, elbowIndex, wristIndex, hipIndex, angle, bodyCenter) {
+    const shoulder = p[shoulderIndex];
+    const oldElbow = p[elbowIndex];
+    const oldWrist = p[wristIndex];
+    const hip = p[hipIndex];
+
+    if (!shoulder || !oldElbow || !oldWrist || !hip) return;
+    if (shoulder.visibility < .4 || oldElbow.visibility < .3 || oldWrist.visibility < .3 || hip.visibility < .3) return;
+
+    const upperLength = Math.max(28, Math.min(100, distance(shoulder, oldElbow)));
+    const foreLength = Math.max(24, Math.min(100, distance(oldElbow, oldWrist)));
+
+    // 胴体の方向を基準にする。本人の腕の向きは使わない。
+    let downX = hip.x - shoulder.x;
+    let downY = hip.y - shoulder.y;
+    const bodyLength = Math.hypot(downX, downY) || 1;
+    downX /= bodyLength;
+    downY /= bodyLength;
+
+    // 身体の外側方向
+    const side = shoulder.x < bodyCenter ? -1 : 1;
+    const sideX = side * downY;
+    const sideY = -side * downX;
+
+    // 腕の基本姿勢は身体の横から少し下へ
+    const baseAngle = 0.34;
+    let dirX = downX * Math.cos(baseAngle) + sideX * Math.sin(baseAngle);
+    let dirY = downY * Math.cos(baseAngle) + sideY * Math.sin(baseAngle);
+
+    // 自律運動角度を適用
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const rotatedX = dirX * cos - dirY * sin;
+    const rotatedY = dirX * sin + dirY * cos;
+
+    const elbow = {
+      x: shoulder.x + rotatedX * upperLength,
+      y: shoulder.y + rotatedY * upperLength
+    };
+
+    // 前腕は上腕と少し異なる角度で動く
+    const foreAngle = angle * .72 + .18;
+    const fc = Math.cos(foreAngle);
+    const fs = Math.sin(foreAngle);
+    const wristDirX = rotatedX * fc - rotatedY * fs;
+    const wristDirY = rotatedX * fs + rotatedY * fc;
+
+    const wrist = {
+      x: elbow.x + wristDirX * foreLength,
+      y: elbow.y + wristDirY * foreLength
+    };
+
+    compositeCtx.save();
+    compositeCtx.strokeStyle = "rgba(48,48,52,.34)";
+    compositeCtx.fillStyle = "rgba(48,48,52,.34)";
+    compositeCtx.lineWidth = 23;
+    compositeCtx.lineCap = "round";
+    compositeCtx.lineJoin = "round";
+
+    compositeCtx.beginPath();
+    compositeCtx.moveTo(shoulder.x, shoulder.y);
+    compositeCtx.lineTo(elbow.x, elbow.y);
+    compositeCtx.lineTo(wrist.x, wrist.y);
+    compositeCtx.stroke();
+
+    compositeCtx.beginPath();
+    compositeCtx.arc(wrist.x, wrist.y, 11.5, 0, Math.PI*2);
+    compositeCtx.fill();
+    compositeCtx.restore();
+  }
+
+  function createAutonomousShadow(frame, now) {
+    compositeCtx.clearRect(0, 0, SIL_W, SIL_H);
+    compositeCtx.drawImage(frame.canvas, 0, 0);
+
+    const p = frame.pose;
+    if (!p || p.length < 25) return compositeCanvas;
+
+    const leftShoulder = p[11];
+    const rightShoulder = p[12];
+    if (!leftShoulder || !rightShoulder) return compositeCanvas;
+
+    const bodyCenter = (leftShoulder.x + rightShoulder.x) / 2;
+
+    // 過去の腕のシルエットを消す
+    compositeCtx.save();
+    compositeCtx.globalCompositeOperation = "destination-out";
+    compositeCtx.strokeStyle = "rgba(0,0,0,1)";
+    compositeCtx.lineWidth = 31;
+    compositeCtx.lineCap = "round";
+    compositeCtx.lineJoin = "round";
+
+    function eraseArm(s,e,w) {
+      if (!p[s] || !p[e] || !p[w]) return;
+      if (p[s].visibility < .35 || p[e].visibility < .25 || p[w].visibility < .25) return;
+
+      compositeCtx.beginPath();
+      compositeCtx.moveTo(p[s].x, p[s].y);
+      compositeCtx.lineTo(p[e].x, p[e].y);
+      compositeCtx.lineTo(p[w].x, p[w].y);
+      compositeCtx.stroke();
+    }
+
+    eraseArm(11,13,15);
+    eraseArm(12,14,16);
+    compositeCtx.restore();
+
+    // 時間だけを入力にした独立した運動
+    const t = now / 1000;
+    const leftAngle =
+      Math.sin(t * .82 + .4) * .82 +
+      Math.sin(t * .31 + 1.2) * .20;
+
+    const rightAngle =
+      Math.sin(t * .59 + 2.3) * .90 +
+      Math.sin(t * .27 + .5) * .16;
+
+    drawIndependentArm(p,11,13,15,23,leftAngle,bodyCenter);
+    drawIndependentArm(p,12,14,16,24,rightAngle,bodyCenter);
+
+    return compositeCanvas;
+  }
+
+  async function segmentationLoop() {
+    if (!running || !selfieSegmentation) return;
+
+    if (!isSegmenting && video.readyState >= 2) {
+      isSegmenting = true;
+      try {
+        if (poseModel) await poseModel.send({image:video});
+        await selfieSegmentation.send({image:video});
+      } catch (e) {
+        console.error(e);
+        isSegmenting = false;
+      }
+    }
+    requestAnimationFrame(segmentationLoop);
+  }
+
+  cameraBtn.addEventListener("click", async () => {
+    try {
+      cameraBtn.disabled = true;
+      cameraBtn.textContent = "準備中...";
+
+      selfieSegmentation = new SelfieSegmentation({
+        locateFile: file =>
+          `https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/${file}`
+      });
+      selfieSegmentation.setOptions({
+        modelSelection:1,
+        selfieMode:false
+      });
+      selfieSegmentation.onResults(onSegmentationResults);
+      await selfieSegmentation.initialize();
+
+      poseModel = new Pose({
+        locateFile: file =>
+          `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`
+      });
+      poseModel.setOptions({
+        modelComplexity:1,
+        smoothLandmarks:true,
+        enableSegmentation:false,
+        minDetectionConfidence:.5,
+        minTrackingConfidence:.5
+      });
+      poseModel.onResults(onPoseResults);
+      await poseModel.initialize();
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video:{
+          facingMode:"user",
+          width:{ideal:1280},
+          height:{ideal:720}
+        },
+        audio:false
+      });
+
+      video.srcObject = stream;
+      await video.play();
+
+      running = true;
+      gate.classList.add("hidden");
+      segmentationLoop();
+
+    } catch (err) {
+      console.error(err);
+      cameraBtn.disabled = false;
+      cameraBtn.textContent = "カメラで始める";
+      alert("カメラまたは人物認識モデルの起動に失敗しました。ネット接続とカメラの許可を確認してください。");
+    }
+  });
+
+  function render(now) {
+    const cw = canvas.width;
+    const ch = canvas.height;
+
+    ctx.fillStyle = "#070708";
+    ctx.fillRect(0,0,cw,ch);
+
+    if (running) {
+      updateLiveMonochromeScene();
+      ctx.drawImage(liveCanvas,0,0,cw,ch);
+
+      const delayedFrame = getDelayedShadow(now);
+      if (delayedFrame) {
+        const shadow = createAutonomousShadow(delayedFrame,now);
+        ctx.save();
+        ctx.globalCompositeOperation = "multiply";
+        ctx.drawImage(shadow,0,0,cw,ch);
+        ctx.restore();
+      }
+    }
+
+    requestAnimationFrame(render);
+  }
+
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>
